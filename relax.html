@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+<meta name="theme-color" content="#08080c" />
+<title>Quiet Pop — a calm bubble wrap</title>
+<style>
+  :root {
+    --bg: #08080c;
+    --bg-soft: #0d0d14;
+    --bubble: #1b2030;
+    --bubble-edge: #2b3346;
+    --bubble-glow: rgba(120, 150, 220, 0.18);
+    --highlight: rgba(180, 200, 255, 0.5);
+    --popped: #0c0d12;
+    --ripple: rgba(150, 180, 255, 0.35);
+    --hint: rgba(170, 185, 220, 0.4);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+
+  body {
+    /* gentle radial vignette so the edges sink into the night */
+    background:
+      radial-gradient(120% 120% at 50% 40%, var(--bg-soft) 0%, var(--bg) 70%);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--hint);
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+  }
+
+  #stage {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(clamp(44px, 11vmin, 78px), 1fr));
+    align-content: center;
+    justify-content: center;
+    gap: clamp(7px, 1.6vmin, 16px);
+    padding: clamp(12px, 4vmin, 40px);
+    padding-top: max(clamp(12px, 4vmin, 40px), env(safe-area-inset-top));
+    padding-bottom: max(clamp(12px, 4vmin, 40px), env(safe-area-inset-bottom));
+    touch-action: none;
+  }
+
+  .bubble {
+    position: relative;
+    aspect-ratio: 1 / 1;
+    border-radius: 50%;
+    cursor: pointer;
+    touch-action: none;
+    /* raised bubble: cool radial body + soft offset highlight */
+    background:
+      radial-gradient(circle at 35% 30%, var(--highlight) 0%, rgba(160,180,240,0.10) 18%, transparent 42%),
+      radial-gradient(circle at 50% 55%, var(--bubble) 0%, var(--bubble-edge) 100%);
+    box-shadow:
+      0 0 0 1px rgba(255,255,255,0.03) inset,
+      0 2px 6px rgba(0,0,0,0.5),
+      0 0 14px var(--bubble-glow);
+    transition:
+      transform 240ms cubic-bezier(.2,.8,.3,1),
+      background 360ms ease,
+      box-shadow 360ms ease,
+      opacity 360ms ease;
+    will-change: transform, opacity;
+    animation: breathe var(--breathe, 7s) ease-in-out infinite;
+    animation-delay: var(--delay, 0s);
+  }
+
+  @keyframes breathe {
+    0%, 100% { transform: scale(1); }
+    50%      { transform: scale(1.035); }
+  }
+
+  .bubble.popped {
+    cursor: default;
+    animation: none;
+    transform: scale(0.86);
+    /* concave, sunken look */
+    background:
+      radial-gradient(circle at 50% 50%, #050608 0%, var(--popped) 55%, #14161e 100%);
+    box-shadow:
+      0 3px 8px rgba(0,0,0,0.6) inset,
+      0 0 0 1px rgba(255,255,255,0.015) inset;
+    opacity: 0.55;
+  }
+
+  /* the soft pop ripple */
+  .bubble::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    pointer-events: none;
+    box-shadow: 0 0 0 0 var(--ripple);
+    opacity: 0;
+  }
+  .bubble.pop-anim::after {
+    animation: ripple 520ms ease-out;
+  }
+
+  @keyframes ripple {
+    0%   { opacity: 0.9; box-shadow: 0 0 0 0 var(--ripple); }
+    100% { opacity: 0;   box-shadow: 0 0 0 18px rgba(150,180,255,0); }
+  }
+
+  /* a quick squish on the moment of popping */
+  .bubble.pop-anim {
+    transform: scale(0.7);
+  }
+
+  #hint {
+    position: fixed;
+    left: 0; right: 0;
+    bottom: max(20px, env(safe-area-inset-bottom));
+    text-align: center;
+    font-size: 13px;
+    letter-spacing: 0.4px;
+    color: var(--hint);
+    pointer-events: none;
+    transition: opacity 1.4s ease;
+    opacity: 0.75;
+  }
+  #hint.gone { opacity: 0; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bubble { animation: none; }
+    .bubble.pop-anim::after { animation: none; }
+    .bubble, .bubble.popped { transition: opacity 240ms ease, background 240ms ease; }
+  }
+</style>
+</head>
+<body>
+  <div id="stage" aria-label="Bubble wrap. Tap or drag to pop."></div>
+  <div id="hint">tap &amp; drag to pop · it never runs out</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const stage = document.getElementById("stage");
+  const hint = document.getElementById("hint");
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  let bubbles = [];
+  let poppedCount = 0;
+  let refilling = false;
+  let hintHidden = false;
+
+  function vibrate(ms) {
+    if (navigator.vibrate) {
+      try { navigator.vibrate(ms); } catch (e) { /* ignore */ }
+    }
+  }
+
+  // Build a sheet sized to comfortably fill the viewport.
+  function buildSheet() {
+    stage.innerHTML = "";
+    bubbles = [];
+    poppedCount = 0;
+    refilling = false;
+
+    // Estimate a pleasant count from viewport size.
+    const cell = Math.min(78, Math.max(44, Math.min(window.innerWidth, window.innerHeight) * 0.11));
+    const gap = Math.min(16, Math.max(7, Math.min(window.innerWidth, window.innerHeight) * 0.016));
+    const pad = Math.min(40, Math.max(12, Math.min(window.innerWidth, window.innerHeight) * 0.04));
+    const usableW = window.innerWidth - pad * 2;
+    const usableH = window.innerHeight - pad * 2;
+    const cols = Math.max(3, Math.floor((usableW + gap) / (cell + gap)));
+    const rows = Math.max(3, Math.floor((usableH + gap) / (cell + gap)));
+    const total = cols * rows;
+
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < total; i++) {
+      const b = document.createElement("div");
+      b.className = "bubble";
+      // Stagger the idle breathing so the sheet shimmers softly instead of pulsing in unison.
+      if (!reduceMotion) {
+        b.style.setProperty("--delay", (Math.random() * -7).toFixed(2) + "s");
+        b.style.setProperty("--breathe", (6 + Math.random() * 3).toFixed(2) + "s");
+      }
+      frag.appendChild(b);
+      bubbles.push(b);
+    }
+    stage.appendChild(frag);
+  }
+
+  function pop(b) {
+    if (!b || b.classList.contains("popped") || b.classList.contains("pop-anim")) return;
+    b.classList.add("pop-anim");
+    vibrate(8);
+    // Settle into the popped state after the squish frame.
+    setTimeout(function () {
+      b.classList.remove("pop-anim");
+      b.classList.add("popped");
+    }, reduceMotion ? 0 : 150);
+
+    poppedCount++;
+    if (!hintHidden) {
+      hintHidden = true;
+      hint.classList.add("gone");
+    }
+
+    // When nearly the whole sheet is popped, gently refill for endless play.
+    if (poppedCount >= bubbles.length * 0.92 && !refilling) {
+      refilling = true;
+      setTimeout(refill, 900);
+    }
+  }
+
+  // Re-inflate popped bubbles in a soft, staggered wave so it feels like a fresh breath.
+  function refill() {
+    const popped = bubbles.filter(function (b) { return b.classList.contains("popped"); });
+    poppedCount = 0;
+    refilling = false;
+    popped.forEach(function (b, idx) {
+      const delay = reduceMotion ? 0 : Math.min(900, idx * 12 + Math.random() * 120);
+      setTimeout(function () {
+        b.classList.remove("popped");
+      }, delay);
+    });
+  }
+
+  // Pointer handling: tap to pop, hold-and-drag to pop a trail.
+  let dragging = false;
+
+  function bubbleAt(x, y) {
+    const el = document.elementFromPoint(x, y);
+    if (el && el.classList && el.classList.contains("bubble")) return el;
+    return null;
+  }
+
+  stage.addEventListener("pointerdown", function (e) {
+    dragging = true;
+    const b = bubbleAt(e.clientX, e.clientY);
+    if (b) pop(b);
+    e.preventDefault();
+  });
+
+  stage.addEventListener("pointermove", function (e) {
+    if (!dragging) return;
+    // coalesced events give a smoother trail on fast drags
+    const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    for (const ev of events) {
+      const b = bubbleAt(ev.clientX, ev.clientY);
+      if (b) pop(b);
+    }
+  });
+
+  function endDrag() { dragging = false; }
+  window.addEventListener("pointerup", endDrag);
+  window.addEventListener("pointercancel", endDrag);
+
+  // Prevent the page from scrolling/zooming under touch drags.
+  document.addEventListener("touchmove", function (e) { e.preventDefault(); }, { passive: false });
+  document.addEventListener("gesturestart", function (e) { e.preventDefault(); });
+
+  // Rebuild on meaningful resize / orientation change (debounced).
+  let resizeTimer = null;
+  window.addEventListener("resize", function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(buildSheet, 250);
+  });
+
+  buildSheet();
+})();
+</script>
+</body>
+</html>
